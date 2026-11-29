@@ -4,3 +4,24 @@ plugins {
 
 group = "me.spencernold"
 version = "1.0-SNAPSHOT"
+
+tasks.register("runAll") {
+    group = "application"
+    description = "Runs both the client and server in a terminal."
+    dependsOn(":server:classes", ":client:classes")
+    doLast {
+        fun launch(projectName: String) {
+            val subproject = project(":$projectName")
+            val mainClass = subproject.extensions.getByType<JavaApplication>().mainClass.get()
+            val classpath = subproject.extensions.getByType<SourceSetContainer>().getByName("main").runtimeClasspath.asPath
+            ProcessBuilder(
+                "cmd.exe", "/c", "start", "\"$projectName\"",
+                "cmd.exe", "/k",
+                "java", "-cp", "\"$classpath\"", mainClass
+            ).directory(subproject.projectDir).start().waitFor()
+        }
+        launch("server")
+        Thread.sleep(1000)
+        launch("client")
+    }
+}
