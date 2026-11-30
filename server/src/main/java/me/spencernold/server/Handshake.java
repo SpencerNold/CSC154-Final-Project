@@ -17,7 +17,7 @@ public class Handshake {
 
     private final Map<String, BiFunction<Client, String[], Boolean>> mappings = new ConcurrentHashMap<>() {{
         put("init", (client, parts) -> handleInit(client, parts));
-        put("close", (client, parts) -> handleClose(client, parts));
+        put("close", (client, parts) -> handleClose(client));
         put("list", (client, parts) -> handleList(client, parts));
         put("start", (client, parts) -> handleStart(client, parts));
         put("relay0", (client, parts) -> handleRelay(client, 1, parts));
@@ -122,7 +122,7 @@ public class Handshake {
         return true;
     }
 
-    private boolean handleClose(Client client, String[] parts) {
+    private boolean handleClose(Client client) {
         try {
             unregister(client.getUsername());
         } catch (IOException ignored) {

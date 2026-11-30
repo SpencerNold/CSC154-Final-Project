@@ -61,7 +61,7 @@ public class Handshake {
         return true;
     }
 
-    public boolean sendMessage(String username, String message) throws IOException {
+    public boolean sendMessage(String username, String message) {
         if (state != State.AUTHENTICATED) return false;
         Queue<String> queue = sendingMessageQueue.getOrDefault(username, new LinkedList<>());
         queue.add(message);
