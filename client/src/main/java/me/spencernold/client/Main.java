@@ -35,7 +35,7 @@ public class Main {
         if (pair == null)
             return;
         System.out.println("Opening client connection...");
-        Handshake handshake = new Handshake();
+        Handshake handshake = new Handshake(username, pair);
         Client client;
         try {
             client = new Client("localhost", 8192);
@@ -90,8 +90,9 @@ public class Main {
                 boolean result = run(handshake::sendList);
                 if (!result)
                     System.err.println("You are not authenticated yet");
-            } else if (line.equals("/start")) {
-                boolean result = run(() -> handshake.sendStart(username));
+            } else if (line.startsWith("/msg")) {
+                String[] parts = line.split("\\s+", 3);
+                boolean result = run(() -> handshake.sendMessage(parts[1], parts[2]));
                 if (!result)
                     System.err.println("You are not authenticated yet");
             }

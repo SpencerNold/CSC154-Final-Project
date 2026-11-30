@@ -4,18 +4,24 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
-import java.util.*;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 
 public class Handshake {
 
     private static Handshake instance;
 
-    private final Map<String, BiFunction<Client, String[], Boolean>> mappings = new HashMap<>() {{
+    private final Map<String, BiFunction<Client, String[], Boolean>> mappings = new ConcurrentHashMap<>() {{
         put("init", (client, parts) -> handleInit(client, parts));
         put("close", (client, parts) -> handleClose(client, parts));
         put("list", (client, parts) -> handleList(client, parts));
         put("start", (client, parts) -> handleStart(client, parts));
+        put("relay0", (client, parts) -> handleRelay(client, 1, parts));
+        put("relay2", (client, parts) -> handleRelay(client, 3, parts));
     }};
 
     private final Map<String, Connection> connections = new HashMap<>();
@@ -38,6 +44,8 @@ public class Handshake {
         if (parts.length != 2)
             return false;
         String username = parts[0];
+        if (username.contains(" "))
+            return false;
         try {
             PublicKey key = RSA.fromPEM(parts[1]);
             boolean action = !connections.containsKey(username);
@@ -50,7 +58,7 @@ public class Handshake {
             return false;
         } catch (GeneralSecurityException e) {
             try {
-                sendError(client, "failed to decode PEM");
+                sendError(client, "Failed to decode PEM.", true);
             } catch (IOException ex) {
                 e.addSuppressed(ex);
             }
@@ -64,7 +72,7 @@ public class Handshake {
             return false;
         if (client.getUsername() == null || !connections.containsKey(client.getUsername())) {
             try {
-                sendError(client, "You are not authenticated.");
+                sendError(client, "You are not authenticated.", true);
             } catch (IOException ignored) {
             }
             return false;
@@ -81,7 +89,35 @@ public class Handshake {
     private boolean handleStart(Client client, String[] parts) {
         if (parts.length != 1)
             return false;
-        // TODO Start Connection Here
+        String username = parts[0];
+        try {
+            if (!connections.containsKey(username)) {
+                sendError(client, "[" + username + "] No connected user of this username.", false);
+                return true;
+            }
+            Connection connection = connections.get(username);
+            PublicKey key = connection.key();
+            send(client, "start_handled|" + username + "|" + RSA.toPEM(key));
+        } catch (IOException ignored) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean handleRelay(Client client, int num, String[] parts) {
+        if (parts.length < 2)
+            return false;
+        String receiver = parts[1];
+        try {
+            if (!connections.containsKey(receiver)) {
+                sendError(client, "[" + receiver + "] No connected user of this username.", false);
+                return true;
+            }
+            Connection connection = connections.get(receiver);
+            send(connection.client(), "relay" + num + "|" + String.join("|", parts));
+        } catch (IOException e) {
+            return false;
+        }
         return true;
     }
 
@@ -93,8 +129,8 @@ public class Handshake {
         return true;
     }
 
-    private void sendError(Client client, String message) throws IOException {
-        send(client, "error|" + message);
+    private void sendError(Client client, String message, boolean fatal) throws IOException {
+        send(client, "error|" + fatal + "|" + message);
     }
 
     private void send(Client client, String out) throws IOException {

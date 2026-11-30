@@ -1,12 +1,13 @@
 package me.spencernold.client;
 
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
 import java.security.PublicKey;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.function.BiFunction;
+import java.util.*;
 import java.util.function.Function;
 
 public class Handshake {
@@ -14,19 +15,35 @@ public class Handshake {
     private final Map<String, Function<String[], Boolean>> mappings = new HashMap<>() {{
         put("init_handled", parts -> handleInitHandled(parts));
         put("list_handled", parts -> handleListHandled(parts));
+        put("start_handled", parts -> handleStartHandled(parts));
+        put("relay1", parts -> handleRelay1(parts));
+        put("relay3", parts -> handleRelay3(parts));
         put("error", parts -> handleError(parts));
     }};
 
+    private final Map<String, Queue<String>> sendingMessageQueue = new HashMap<>();
+    private final Map<String, Queue<PendingRelay>> pendingRelays = new HashMap<>();
+    private final Set<String> pendingKeyRequests = new HashSet<>();
+    private final Map<String, PublicKey> publicKeyCache = new HashMap<>();
+    private final Map<String, SecretKey> sharedSecretCache = new HashMap<>();
+
+    private final String username;
+    private final KeyPair keyPair;
+
     private State state = State.NONE;
     private Client client;
+
+    public Handshake(String username, KeyPair keyPair) {
+        this.username = username;
+        this.keyPair = keyPair;
+    }
 
     public boolean handle(byte[] data) {
         String in = new String(data, StandardCharsets.UTF_8);
         String[] parts = in.split("\\|");
         String type = parts[0];
         Function<String[], Boolean> function = mappings.get(type);
-        if (function == null)
-            return false;
+        if (function == null) return false;
         return function.apply(Arrays.copyOfRange(parts, 1, parts.length));
     }
 
@@ -38,18 +55,81 @@ public class Handshake {
     }
 
     public boolean sendList() throws IOException {
-        if (state != State.AUTHENTICATED)
-            return false;
+        if (state != State.AUTHENTICATED) return false;
         client.send("list".getBytes(StandardCharsets.UTF_8));
         return true;
     }
 
-    public boolean sendStart(String username) throws IOException {
-        if (state != State.AUTHENTICATED)
-            return false;
+    public boolean sendMessage(String username, String message) throws IOException {
+        if (state != State.AUTHENTICATED) return false;
+        Queue<String> queue = sendingMessageQueue.getOrDefault(username, new LinkedList<>());
+        queue.add(message);
+        if (!sendingMessageQueue.containsKey(username)) sendingMessageQueue.put(username, queue);
+        if (publicKeyCache.containsKey(username)) {
+            return relaySharedSecret(username);
+        }
+        return requestPublicKey(username);
+    }
+
+    private boolean requestPublicKey(String username) {
+        if (!pendingKeyRequests.add(username)) return true;
+        System.out.println("Requesting " + username + "'s public key...");
         String out = "start|" + username;
-        client.send(out.getBytes(StandardCharsets.UTF_8));
+        try {
+            client.send(out.getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (IOException e) {
+            pendingKeyRequests.remove(username);
+            return false;
+        }
+    }
+
+    private boolean relaySharedSecret(String username) {
+        if (sharedSecretCache.containsKey(username)) {
+            relayMessages(username);
+        } else {
+            System.out.println("Establishing a shared secret with " + username + "...");
+            String b64AndEncryptedSharedSecret;
+            try {
+                SecretKey key = KeyGen.genAESKey();
+                sharedSecretCache.put(username, key);
+                PublicKey publicKey = publicKeyCache.get(username);
+                byte[] cipherText = RSA.encrypt(publicKey, key.getEncoded());
+                b64AndEncryptedSharedSecret = Hash.toB64(cipherText);
+            } catch (GeneralSecurityException e) {
+                return false;
+            }
+            String body = this.username + "|" + username + "|" + b64AndEncryptedSharedSecret;
+            String out = buildSigned("relay0", body);
+            if (out == null) return false;
+            try {
+                client.send(out.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                return false;
+            }
+        }
         return true;
+    }
+
+    private String buildSigned(String type, String body) {
+        byte[] signature;
+        try {
+            signature = RSA.sign(keyPair.getPrivate(), body.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            return null;
+        }
+        return type + "|" + body + "|" + Hash.toB64(signature);
+    }
+
+    private void relayReady(String username) throws IOException {
+        String body = this.username + "|" + username;
+        String out = buildSigned("relay2", body);
+        if (out == null) return;
+        client.send(out.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void relayMessages(String username) {
+        System.out.println("Ready to relay to " + username);
     }
 
     public void sendCloseGracefully() throws IOException {
@@ -57,8 +137,7 @@ public class Handshake {
     }
 
     private boolean handleInitHandled(String[] parts) {
-        if (parts.length != 1)
-            return false;
+        if (parts.length != 1) return false;
         boolean action;
         try {
             action = Boolean.parseBoolean(parts[0]);
@@ -70,17 +149,113 @@ public class Handshake {
     }
 
     private boolean handleListHandled(String[] parts) {
-        if (parts.length == 0)
-            System.out.println("No other users have joined");
-        else
-            System.out.println("Users: " + String.join(", ", parts));
+        if (parts.length == 0) System.out.println("No other users have joined");
+        else System.out.println("Users: " + String.join(", ", parts));
+        return true;
+    }
+
+    private boolean handleStartHandled(String[] parts) {
+        if (parts.length != 2) return false;
+        String username = parts[0];
+        pendingKeyRequests.remove(username);
+        PublicKey key;
+        try {
+            key = RSA.fromPEM(parts[1]);
+        } catch (GeneralSecurityException e) {
+            pendingRelays.remove(username);
+            System.out.println(username + " does not have a valid PEM public key.");
+            return true;
+        }
+        publicKeyCache.put(username, key);
+        System.out.println("Received " + username + "'s public key.");
+        Queue<PendingRelay> pending = pendingRelays.remove(username);
+        if (pending != null) {
+            while (!pending.isEmpty()) {
+                PendingRelay relay = pending.poll();
+                Function<String[], Boolean> handler = mappings.get(relay.type());
+                if (handler == null)
+                    return false;
+                if (!handler.apply(relay.parts()))
+                    return false;
+            }
+        }
+        Queue<String> outgoing = sendingMessageQueue.get(username);
+        if (outgoing != null && !outgoing.isEmpty()) return relaySharedSecret(username);
+        return true;
+    }
+
+    private enum VerificationResult {
+        VERIFIED, REJECTED, PENDING, ERROR
+    }
+
+    private record PendingRelay(String type, String[] parts) {
+    }
+
+    private VerificationResult verifyRelaySignature(String type, String[] parts) {
+        String sender = parts[0];
+        String receiver = parts[1];
+        if (!receiver.equals(username)) return VerificationResult.REJECTED;
+        PublicKey publicKey = publicKeyCache.get(sender);
+        if (publicKey == null) {
+            pendingRelays.computeIfAbsent(sender, k -> new LinkedList<>()).add(new PendingRelay(type, parts));
+            return requestPublicKey(sender) ? VerificationResult.PENDING : VerificationResult.ERROR;
+        }
+        try {
+            byte[] signature = Hash.fromB64(parts[parts.length - 1]);
+            byte[] body = String.join("|", Arrays.copyOfRange(parts, 0, parts.length - 1)).getBytes(StandardCharsets.UTF_8);
+            return RSA.verify(publicKey, body, signature) ? VerificationResult.VERIFIED : VerificationResult.REJECTED;
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return VerificationResult.REJECTED;
+        }
+    }
+
+    private boolean handleRelay1(String[] parts) {
+        if (parts.length != 4) return false;
+        VerificationResult result = verifyRelaySignature("relay1", parts);
+        if (result != VerificationResult.VERIFIED)
+            return result != VerificationResult.ERROR;
+        String sender = parts[0];
+        try {
+            byte[] encryptedKey = Hash.fromB64(parts[2]);
+            byte[] decryptedKey = RSA.decrypt(keyPair.getPrivate(), encryptedKey);
+            try {
+                if (decryptedKey.length != 32) return true;
+                SecretKey key = new SecretKeySpec(decryptedKey, "AES");
+                sharedSecretCache.put(sender, key);
+                System.out.println("Established a shared secret with " + sender + ".");
+                relayReady(sender);
+            } finally {
+                Arrays.fill(decryptedKey, (byte) 0);
+            }
+            relayMessages(sender);
+        } catch (GeneralSecurityException | IOException | IllegalArgumentException e) {
+            System.err.println("Shared secret error: " + e.getMessage());
+            return false;
+        }
+        return true;
+    }
+
+    private boolean handleRelay3(String[] parts) {
+        if (parts.length != 3) return false;
+        VerificationResult result = verifyRelaySignature("relay3", parts);
+        if (result != VerificationResult.VERIFIED)
+            return result != VerificationResult.ERROR;
+        String sender = parts[0];
+        if (!sharedSecretCache.containsKey(sender))
+            return true;
+        relayMessages(sender);
         return true;
     }
 
     private boolean handleError(String[] parts) {
-        if (parts.length != 1)
+        if (parts.length != 2) return false;
+        boolean fatal;
+        try {
+            fatal = Boolean.parseBoolean(parts[0]);
+        } catch (Exception ignored) {
             return false;
-        System.err.println(parts[0]);
-        return false;
+        }
+        System.err.println(parts[1]);
+        return fatal;
     }
 }
