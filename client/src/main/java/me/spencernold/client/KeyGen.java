@@ -13,6 +13,7 @@ import org.bouncycastle.pkcs.PKCSException;
 import org.bouncycastle.util.io.pem.PemGenerationException;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -28,29 +29,31 @@ public class KeyGen {
 
     private static final BouncyCastleProvider PROVIDER = new BouncyCastleProvider();
 
-    public static KeyPair genOrLoadPair(char[] pw) throws GeneralSecurityException, IOException {
-        if (!Files.exists(Paths.get(PRIVATE_KEY_PATH)) || !Files.exists(Paths.get(PUBLIC_KEY_PATH))) {
+    public static KeyPair genOrLoadPair(String username, char[] pw) throws GeneralSecurityException, IOException {
+        String encoded = Hash.toB64(Hash.digestMD5(Hash.digestSHA3(username.getBytes(StandardCharsets.UTF_8))));
+        Path privateKeyPath = Paths.get(encoded + "_" + PRIVATE_KEY_PATH);
+        Path publicKeyPath = Paths.get(encoded + "_" + PUBLIC_KEY_PATH);
+        if (!Files.exists(privateKeyPath) || !Files.exists(publicKeyPath)) {
             KeyPair pair = genRSAKeyPair();
             try {
-                savePrivateKey(pair.getPrivate(), pw);
+                savePrivateKey(pair.getPrivate(), privateKeyPath, pw);
             } catch (OperatorCreationException e) {
                 throw new GeneralSecurityException(e);
             }
-            savePublicKey(pair.getPublic());
+            savePublicKey(privateKeyPath, pair.getPublic());
+            return pair;
         } else {
             try {
-                PrivateKey privateKey = loadPrivateKey(pw);
-                PublicKey publicKey = loadPublicKey();
+                PrivateKey privateKey = loadPrivateKey(publicKeyPath, pw);
+                PublicKey publicKey = loadPublicKey(publicKeyPath);
                 return new KeyPair(publicKey, privateKey);
             } catch (PKCSException | OperatorCreationException e) {
                 throw new GeneralSecurityException(e);
             }
         }
-        return null;
     }
 
-    private static PrivateKey loadPrivateKey(char[] pw) throws IOException, PKCSException, OperatorCreationException {
-        Path path = Paths.get(PRIVATE_KEY_PATH);
+    private static PrivateKey loadPrivateKey(Path path, char[] pw) throws IOException, PKCSException, OperatorCreationException {
         try (PEMParser parser = new PEMParser(Files.newBufferedReader(path))) {
             Object object = parser.readObject();
             if (!(object instanceof PKCS8EncryptedPrivateKeyInfo key))
@@ -61,8 +64,7 @@ public class KeyGen {
         }
     }
 
-    private static void savePrivateKey(PrivateKey key, char[] pw) throws IOException, OperatorCreationException {
-        Path path = Paths.get(PRIVATE_KEY_PATH);
+    private static void savePrivateKey(PrivateKey key, Path path, char[] pw) throws IOException, OperatorCreationException {
         OutputEncryptor encryptor = new JceOpenSSLPKCS8EncryptorBuilder(PKCS8Generator.AES_256_CBC).setProvider(PROVIDER).setRandom(new SecureRandom()).setPRF(PKCS8Generator.PRF_HMACSHA256).setIterationCount(600_000).setPassword(pw).build();
         JcaPKCS8Generator generator = new JcaPKCS8Generator(key, encryptor);
         try (JcaPEMWriter writer = new JcaPEMWriter(Files.newBufferedWriter(path))) {
@@ -70,14 +72,14 @@ public class KeyGen {
         }
     }
 
-    private static PublicKey loadPublicKey() throws IOException, GeneralSecurityException {
-        String pem = Files.readString(Paths.get(PUBLIC_KEY_PATH));
+    private static PublicKey loadPublicKey(Path path) throws IOException, GeneralSecurityException {
+        String pem = Files.readString(path);
         return RSA.fromPEM(pem);
     }
 
-    private static void savePublicKey(PublicKey key) throws IOException {
+    private static void savePublicKey(Path path, PublicKey key) throws IOException {
         String pem = RSA.toPEM(key);
-        Files.writeString(Paths.get(PUBLIC_KEY_PATH), pem);
+        Files.writeString(path, pem);
     }
 
     private static KeyPair genRSAKeyPair() throws GeneralSecurityException {

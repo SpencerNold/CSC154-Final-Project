@@ -10,11 +10,13 @@ public class Server {
 
     private final ServerSocket server;
     private final ExecutorService executor;
+    private final Handshake handshake;
 
 
     public Server(int port) throws IOException {
         server = new ServerSocket(port);
         executor = Executors.newCachedThreadPool();
+        handshake = Handshake.get();
     }
 
     public void listen() throws IOException {
@@ -28,11 +30,13 @@ public class Server {
             executor.submit(() -> {
                 try {
                     client.listen(data -> {
-                        System.out.println("Got: " + new String(data));
-                        try {
-                            client.send(data);
-                        } catch (IOException e) {
-                            throw new RuntimeException(e);
+                        boolean result = handshake.handle(client, data);
+                        if (!result) {
+                            try {
+                                System.err.println("Dropped malformed connection: " + ip + ":" + port);
+                                client.close();
+                            } catch (IOException ignored) {
+                            }
                         }
                     });
                 } catch (IOException e) {

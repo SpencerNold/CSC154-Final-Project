@@ -21,9 +21,14 @@ public class Client implements AutoCloseable {
 
     public void listen(Consumer<byte[]> consumer) throws IOException {
         while (!socket.isClosed()) {
-            ByteBuffer buf = ByteBuffer.wrap(input.readNBytes(4));
+            byte[] data = input.readNBytes(4);
+            if (data.length != 4)
+                break;
+            ByteBuffer buf = ByteBuffer.wrap(data);
             int size = buf.getInt();
-            byte[] data = input.readNBytes(size);
+            data = input.readNBytes(size);
+            if (data.length != size)
+                break;
             consumer.accept(data);
         }
     }

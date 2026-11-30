@@ -12,6 +12,7 @@ public class Client implements AutoCloseable {
     private final Socket socket;
     private final InputStream input;
     private final OutputStream output;
+    private String username;
 
     public Client(Socket socket) throws IOException {
         this.socket = socket;
@@ -21,11 +22,17 @@ public class Client implements AutoCloseable {
 
     public void listen(Consumer<byte[]> consumer) throws IOException {
         while (!socket.isClosed()) {
-            ByteBuffer buf = ByteBuffer.wrap(input.readNBytes(4));
+            byte[] data = input.readNBytes(4);
+            if (data.length != 4)
+                break;
+            ByteBuffer buf = ByteBuffer.wrap(data);
             int size = buf.getInt();
-            byte[] data = input.readNBytes(size);
+            data = input.readNBytes(size);
+            if (data.length != size)
+                break;
             consumer.accept(data);
         }
+        Handshake.get().unregister(username);
     }
 
     public void send(byte[] data) throws IOException {
@@ -37,8 +44,17 @@ public class Client implements AutoCloseable {
         output.flush();
     }
 
+    public void setUsername(String username) {
+        this.username = username;
+    }
+
+    public String getUsername() {
+        return username;
+    }
+
     @Override
     public void close() throws IOException {
-        socket.close();
+        if (!socket.isClosed())
+            socket.close();
     }
 }

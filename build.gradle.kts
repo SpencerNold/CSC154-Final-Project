@@ -20,8 +20,11 @@ tasks.register("runAll") {
                 "java", "-cp", "\"$classpath\"", mainClass
             ).directory(subproject.projectDir).start().waitFor()
         }
+        val count = providers.gradleProperty("count").map { it.toInt() }.orElse(3)
         launch("server")
         Thread.sleep(1000)
-        launch("client")
+        repeat(count.get()) {
+            launch("client")
+        }
     }
 }
