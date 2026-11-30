@@ -40,11 +40,11 @@ public class KeyGen {
             } catch (OperatorCreationException e) {
                 throw new GeneralSecurityException(e);
             }
-            savePublicKey(privateKeyPath, pair.getPublic());
+            savePublicKey(publicKeyPath, pair.getPublic());
             return pair;
         } else {
             try {
-                PrivateKey privateKey = loadPrivateKey(publicKeyPath, pw);
+                PrivateKey privateKey = loadPrivateKey(privateKeyPath, pw);
                 PublicKey publicKey = loadPublicKey(publicKeyPath);
                 return new KeyPair(publicKey, privateKey);
             } catch (PKCSException | OperatorCreationException e) {
