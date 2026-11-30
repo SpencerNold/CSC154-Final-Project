@@ -18,6 +18,7 @@ public class Handshake {
         put("start_handled", parts -> handleStartHandled(parts));
         put("relay1", parts -> handleRelay1(parts));
         put("relay3", parts -> handleRelay3(parts));
+        put("relay5", parts -> handleRelay5(parts));
         put("error", parts -> handleError(parts));
     }};
 
@@ -129,7 +130,30 @@ public class Handshake {
     }
 
     private void relayMessages(String username) {
-        System.out.println("Ready to relay to " + username);
+        Queue<String> messages = sendingMessageQueue.get(username);
+        if (messages == null || messages.isEmpty()) return;
+        List<String> copy = new ArrayList<>(messages.size());
+        String line;
+        while ((line = messages.poll()) != null) {
+            System.out.printf("[you->%s] %s\n", username, line);
+            copy.add(line);
+        }
+        SecretKey key = sharedSecretCache.get(username);
+        String message = String.join("\n", copy);
+        String ctB64;
+        try {
+            byte[] cipherText = AES.encrypt(key, message.getBytes(StandardCharsets.UTF_8));
+            ctB64 = Hash.toB64(cipherText);
+        } catch (GeneralSecurityException e) {
+            return;
+        }
+        String body = String.join("|", this.username, username, ctB64);
+        String out = buildSigned("relay4", body);
+        if (out == null) return;
+        try {
+            client.send(out.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
     }
 
     public void sendCloseGracefully() throws IOException {
@@ -173,10 +197,8 @@ public class Handshake {
             while (!pending.isEmpty()) {
                 PendingRelay relay = pending.poll();
                 Function<String[], Boolean> handler = mappings.get(relay.type());
-                if (handler == null)
-                    return false;
-                if (!handler.apply(relay.parts()))
-                    return false;
+                if (handler == null) return false;
+                if (!handler.apply(relay.parts())) return false;
             }
         }
         Queue<String> outgoing = sendingMessageQueue.get(username);
@@ -212,8 +234,7 @@ public class Handshake {
     private boolean handleRelay1(String[] parts) {
         if (parts.length != 4) return false;
         VerificationResult result = verifyRelaySignature("relay1", parts);
-        if (result != VerificationResult.VERIFIED)
-            return result != VerificationResult.ERROR;
+        if (result != VerificationResult.VERIFIED) return result != VerificationResult.ERROR;
         String sender = parts[0];
         try {
             byte[] encryptedKey = Hash.fromB64(parts[2]);
@@ -238,12 +259,32 @@ public class Handshake {
     private boolean handleRelay3(String[] parts) {
         if (parts.length != 3) return false;
         VerificationResult result = verifyRelaySignature("relay3", parts);
-        if (result != VerificationResult.VERIFIED)
-            return result != VerificationResult.ERROR;
+        if (result != VerificationResult.VERIFIED) return result != VerificationResult.ERROR;
         String sender = parts[0];
-        if (!sharedSecretCache.containsKey(sender))
-            return true;
+        if (!sharedSecretCache.containsKey(sender)) return true;
         relayMessages(sender);
+        return true;
+    }
+
+    private boolean handleRelay5(String[] parts) {
+        if (parts.length != 4) return false;
+        VerificationResult result = verifyRelaySignature("relay5", parts);
+        if (result != VerificationResult.VERIFIED) return result != VerificationResult.ERROR;
+        String sender = parts[0];
+        SecretKey key = sharedSecretCache.get(sender);
+        if (key == null) {
+            System.err.println("No shared secret with " + sender);
+            return true;
+        }
+        try {
+            byte[] encrypted = Hash.fromB64(parts[2]);
+            byte[] decrypted = AES.decrypt(key, encrypted);
+            String message = new String(decrypted, StandardCharsets.UTF_8);
+            for (String line : message.split("\n", -1))
+                System.out.printf("[%s->you] %s%n", sender, line);
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            System.err.println("Failed to decrypt message from " + sender + ": " + e.getMessage());
+        }
         return true;
     }
 

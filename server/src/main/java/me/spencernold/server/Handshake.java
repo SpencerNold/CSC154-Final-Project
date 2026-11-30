@@ -22,6 +22,7 @@ public class Handshake {
         put("start", (client, parts) -> handleStart(client, parts));
         put("relay0", (client, parts) -> handleRelay(client, 1, parts));
         put("relay2", (client, parts) -> handleRelay(client, 3, parts));
+        put("relay4", (client, parts) -> handleRelay(client, 5, parts));
     }};
 
     private final Map<String, Connection> connections = new HashMap<>();
