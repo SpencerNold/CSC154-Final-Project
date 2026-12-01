@@ -52,6 +52,14 @@ public class Client implements AutoCloseable {
         return username;
     }
 
+    public String getAddress() {
+        return socket.getInetAddress().getHostAddress();
+    }
+
+    public int getPort() {
+        return socket.getPort();
+    }
+
     @Override
     public void close() throws IOException {
         if (!socket.isClosed())

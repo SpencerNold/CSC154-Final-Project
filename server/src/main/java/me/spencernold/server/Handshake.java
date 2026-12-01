@@ -35,6 +35,7 @@ public class Handshake {
 
     public boolean handle(Client client, byte[] data) {
         String in = new String(data, StandardCharsets.UTF_8);
+        System.out.println(in);
         String[] parts = in.split("\\|");
         String type = parts[0];
         BiFunction<Client, String[], Boolean> function = mappings.get(type);
@@ -144,8 +145,11 @@ public class Handshake {
         if (username == null || !connections.containsKey(username))
             return;
         Connection connection = connections.remove(username);
-        if (connection != null)
-            connection.client().close();
+        if (connection != null) {
+            Client client = connection.client();
+            System.out.println("Disconnect: " + client.getAddress() + ":" + client.getPort());
+            client.close();
+        }
     }
 
     public static Handshake get() {
