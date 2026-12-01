@@ -1,5 +1,7 @@
 package me.spencernold.client;
 
+import me.spencernold.crypto.*;
+
 import java.io.Console;
 import java.io.IOException;
 import java.security.GeneralSecurityException;

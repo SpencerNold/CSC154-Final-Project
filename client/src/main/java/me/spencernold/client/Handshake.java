@@ -1,5 +1,7 @@
 package me.spencernold.client;
 
+import me.spencernold.crypto.*;
+
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
@@ -225,7 +227,10 @@ public class Handshake {
     private VerificationResult verifyRelaySignature(String type, String[] parts) {
         String sender = parts[0];
         String receiver = parts[1];
-        if (!receiver.equals(username)) return VerificationResult.REJECTED;
+        if (!receiver.equals(username)) {
+            System.err.println("Rejected relay: wrong recipient.");
+            return VerificationResult.REJECTED;
+        }
         PublicKey publicKey = publicKeyCache.get(sender);
         if (publicKey == null) {
             pendingRelays.computeIfAbsent(sender, k -> new LinkedList<>()).add(new PendingRelay(type, parts));
@@ -234,10 +239,11 @@ public class Handshake {
         try {
             byte[] signature = Hash.fromB64(parts[parts.length - 1]);
             byte[] body = String.join("|", Arrays.copyOfRange(parts, 0, parts.length - 1)).getBytes(StandardCharsets.UTF_8);
-            return RSA.verify(publicKey, body, signature) ? VerificationResult.VERIFIED : VerificationResult.REJECTED;
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            return VerificationResult.REJECTED;
+            if (RSA.verify(publicKey, body, signature)) return VerificationResult.VERIFIED;
+        } catch (GeneralSecurityException | IllegalArgumentException ignored) {
         }
+        System.err.println("Rejected relay: invalid signature.");
+        return VerificationResult.REJECTED;
     }
 
     private boolean handleRelay1(String[] parts) {
@@ -317,7 +323,7 @@ public class Handshake {
             highestAcceptedMessageNumbers.put(sender, number);
             String message = new String(decrypted, StandardCharsets.UTF_8);
             for (String line : message.split("\n", -1))
-                System.out.printf("[%s->you] %s%n", sender, line);
+                System.out.printf("[%s->you] [verified] %s%n", sender, line);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
             System.err.println("Failed to decrypt message from " + sender + ": " + e.getMessage());
         }

@@ -1,4 +1,4 @@
-package me.spencernold.client;
+package me.spencernold.crypto;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;

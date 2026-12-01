@@ -1,4 +1,4 @@
-package me.spencernold.client;
+package me.spencernold.crypto;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;

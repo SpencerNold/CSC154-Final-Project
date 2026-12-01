@@ -1,4 +1,4 @@
-package me.spencernold.client;
+package me.spencernold.crypto;
 
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -93,3 +93,4 @@ public class KeyGen {
         return generator.generateKey();
     }
 }
+

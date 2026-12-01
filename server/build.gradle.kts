@@ -10,3 +10,7 @@ java {
 application {
     mainClass = "me.spencernold.server.Main"
 }
+
+dependencies {
+    implementation(project(":crypto"))
+}
