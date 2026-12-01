@@ -3,14 +3,19 @@ package me.spencernold.client;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
+import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 public class Handshake {
+
+    private static final int NONCE_LENGTH = 12;
 
     private final Map<String, Function<String[], Boolean>> mappings = new HashMap<>() {{
         put("init_handled", parts -> handleInitHandled(parts));
@@ -30,6 +35,7 @@ public class Handshake {
 
     private final String username;
     private final KeyPair keyPair;
+    private final AtomicLong messageNumber = new AtomicLong();
 
     private State state = State.NONE;
     private Client client;
@@ -140,14 +146,16 @@ public class Handshake {
         }
         SecretKey key = sharedSecretCache.get(username);
         String message = String.join("\n", copy);
-        String ctB64;
+        String body;
         try {
             byte[] cipherText = AES.encrypt(key, message.getBytes(StandardCharsets.UTF_8));
-            ctB64 = Hash.toB64(cipherText);
+            byte[] encryptedKey = RSA.encrypt(publicKeyCache.get(username), key.getEncoded());
+            String nonceB64 = Hash.toB64(Arrays.copyOfRange(cipherText, 0, NONCE_LENGTH));
+            String ctB64 = Hash.toB64(Arrays.copyOfRange(cipherText, NONCE_LENGTH, cipherText.length));
+            body = String.join("|", this.username, username, Long.toString(messageNumber.incrementAndGet()), Long.toString(System.currentTimeMillis()), Hash.toB64(encryptedKey), nonceB64, ctB64);
         } catch (GeneralSecurityException e) {
             return;
         }
-        String body = String.join("|", this.username, username, ctB64);
         String out = buildSigned("relay4", body);
         if (out == null) return;
         try {
@@ -267,7 +275,7 @@ public class Handshake {
     }
 
     private boolean handleRelay5(String[] parts) {
-        if (parts.length != 4) return false;
+        if (parts.length != 8) return false;
         VerificationResult result = verifyRelaySignature("relay5", parts);
         if (result != VerificationResult.VERIFIED) return result != VerificationResult.ERROR;
         String sender = parts[0];
@@ -277,7 +285,17 @@ public class Handshake {
             return true;
         }
         try {
-            byte[] encrypted = Hash.fromB64(parts[2]);
+            byte[] keyBytes = RSA.decrypt(keyPair.getPrivate(), Hash.fromB64(parts[4]));
+            try {
+                if (!MessageDigest.isEqual(key.getEncoded(), keyBytes))
+                    throw new GeneralSecurityException("Encrypted key does not match shared secret");
+            } finally {
+                Arrays.fill(keyBytes, (byte) 0);
+            }
+            byte[] nonce = Hash.fromB64(parts[5]);
+            if (nonce.length != NONCE_LENGTH) throw new GeneralSecurityException("Invalid nonce length");
+            byte[] ciphertext = Hash.fromB64(parts[6]);
+            byte[] encrypted = ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
             byte[] decrypted = AES.decrypt(key, encrypted);
             String message = new String(decrypted, StandardCharsets.UTF_8);
             for (String line : message.split("\n", -1))
