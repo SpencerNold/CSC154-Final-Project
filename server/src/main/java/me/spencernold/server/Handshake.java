@@ -6,10 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 
@@ -118,7 +115,25 @@ public class Handshake {
                 return true;
             }
             Connection connection = connections.get(receiver);
+            if (Main.evilMode == EvilMode.CIPHERTEXT && num == 5) {
+                byte[] data = Hash.fromB64(parts[5]);
+                data[0]++;
+                parts[5] = Hash.toB64(data);
+            } else if (Main.evilMode == EvilMode.NUMBER && num == 5) {
+                long number = Long.parseLong(parts[2]);
+                parts[2] = Long.toString(number - 1);
+            } else if (Main.evilMode == EvilMode.WRONG_CLIENT && num == 5) {
+                Set<String> set = new HashSet<>(connections.keySet());
+                set.removeAll(Set.of(parts[0], parts[1]));
+                String uname = set.stream().findFirst().orElse(null);
+                if (uname == null)
+                    System.out.println("Unnabe to do EvileMode.WRONG_CLIENT, there is only 2 clients connected.");
+                else
+                    parts[1] = uname;
+            }
             send(connection.client(), "relay" + num + "|" + String.join("|", parts));
+            if (Main.evilMode == EvilMode.REPLAY)
+                send(connection.client(), "relay" + num + "|" + String.join("|", parts));
         } catch (IOException e) {
             return false;
         }

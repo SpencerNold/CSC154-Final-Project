@@ -9,7 +9,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
-import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -152,10 +151,9 @@ public class Handshake {
         String body;
         try {
             byte[] cipherText = AES.encrypt(key, message.getBytes(StandardCharsets.UTF_8));
-            byte[] encryptedKey = RSA.encrypt(publicKeyCache.get(username), key.getEncoded());
             String nonceB64 = Hash.toB64(Arrays.copyOfRange(cipherText, 0, NONCE_LENGTH));
             String ctB64 = Hash.toB64(Arrays.copyOfRange(cipherText, NONCE_LENGTH, cipherText.length));
-            body = String.join("|", this.username, username, Long.toString(messageNumber.incrementAndGet()), Long.toString(System.currentTimeMillis()), Hash.toB64(encryptedKey), nonceB64, ctB64);
+            body = String.join("|", this.username, username, Long.toString(messageNumber.incrementAndGet()), Long.toString(System.currentTimeMillis()), nonceB64, ctB64);
         } catch (GeneralSecurityException e) {
             return;
         }
@@ -282,7 +280,7 @@ public class Handshake {
     }
 
     private boolean handleRelay5(String[] parts) {
-        if (parts.length != 8) return false;
+        if (parts.length != 7) return false;
         String sender = parts[0];
         long number;
         try {
@@ -308,16 +306,9 @@ public class Handshake {
             return true;
         }
         try {
-            byte[] keyBytes = RSA.decrypt(keyPair.getPrivate(), Hash.fromB64(parts[4]));
-            try {
-                if (!MessageDigest.isEqual(key.getEncoded(), keyBytes))
-                    throw new GeneralSecurityException("Encrypted key does not match shared secret");
-            } finally {
-                Arrays.fill(keyBytes, (byte) 0);
-            }
-            byte[] nonce = Hash.fromB64(parts[5]);
+            byte[] nonce = Hash.fromB64(parts[4]);
             if (nonce.length != NONCE_LENGTH) throw new GeneralSecurityException("Invalid nonce length");
-            byte[] ciphertext = Hash.fromB64(parts[6]);
+            byte[] ciphertext = Hash.fromB64(parts[5]);
             byte[] encrypted = ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
             byte[] decrypted = AES.decrypt(key, encrypted);
             highestAcceptedMessageNumbers.put(sender, number);
