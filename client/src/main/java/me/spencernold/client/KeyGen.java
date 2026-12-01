@@ -10,7 +10,6 @@ import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.OutputEncryptor;
 import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo;
 import org.bouncycastle.pkcs.PKCSException;
-import org.bouncycastle.util.io.pem.PemGenerationException;
 
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -21,8 +20,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.*;
 import java.security.spec.RSAKeyGenParameterSpec;
-import java.security.spec.X509EncodedKeySpec;
-import java.util.Base64;
 
 public class KeyGen {
 
@@ -32,7 +29,7 @@ public class KeyGen {
     private static final BouncyCastleProvider PROVIDER = new BouncyCastleProvider();
 
     public static KeyPair genOrLoadPair(String username, char[] pw) throws GeneralSecurityException, IOException {
-        String encoded = Hash.toB64(Hash.digestMD5(Hash.digestSHA3(username.getBytes(StandardCharsets.UTF_8))));
+        String encoded = Hash.toB64(Hash.digestMD5(Hash.digestSHA3(username.getBytes(StandardCharsets.UTF_8)))).replace('/', '_');
         Path privateKeyPath = Paths.get(encoded + "_" + PRIVATE_KEY_PATH);
         Path publicKeyPath = Paths.get(encoded + "_" + PUBLIC_KEY_PATH);
         if (!Files.exists(privateKeyPath) || !Files.exists(publicKeyPath)) {

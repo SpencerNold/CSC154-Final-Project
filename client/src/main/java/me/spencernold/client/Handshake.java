@@ -31,6 +31,7 @@ public class Handshake {
     private final Map<String, Queue<PendingRelay>> pendingRelays = new HashMap<>();
     private final Set<String> pendingKeyRequests = new HashSet<>();
     private final Map<String, PublicKey> publicKeyCache = new HashMap<>();
+    private final Map<String, Long> highestAcceptedMessageNumbers = new HashMap<>();
     private final Map<String, SecretKey> sharedSecretCache = new HashMap<>();
 
     private final String username;
@@ -276,9 +277,25 @@ public class Handshake {
 
     private boolean handleRelay5(String[] parts) {
         if (parts.length != 8) return false;
+        String sender = parts[0];
+        long number;
+        try {
+            number = Long.parseLong(parts[2]);
+        } catch (NumberFormatException e) {
+            System.err.println("Invalid message number from " + sender);
+            return true;
+        }
+        if (number <= 0) {
+            System.err.println("Invalid message number from " + sender);
+            return true;
+        }
+        long highest = highestAcceptedMessageNumbers.getOrDefault(sender, 0L);
+        if (number <= highest) {
+            System.err.printf("Rejected replay from %s: message %d is at or below %d.%n", sender, number, highest);
+            return true;
+        }
         VerificationResult result = verifyRelaySignature("relay5", parts);
         if (result != VerificationResult.VERIFIED) return result != VerificationResult.ERROR;
-        String sender = parts[0];
         SecretKey key = sharedSecretCache.get(sender);
         if (key == null) {
             System.err.println("No shared secret with " + sender);
@@ -297,6 +314,7 @@ public class Handshake {
             byte[] ciphertext = Hash.fromB64(parts[6]);
             byte[] encrypted = ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
             byte[] decrypted = AES.decrypt(key, encrypted);
+            highestAcceptedMessageNumbers.put(sender, number);
             String message = new String(decrypted, StandardCharsets.UTF_8);
             for (String line : message.split("\n", -1))
                 System.out.printf("[%s->you] %s%n", sender, line);

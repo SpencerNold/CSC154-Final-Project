@@ -91,7 +91,12 @@ public class Main {
                 if (!result)
                     System.err.println("You are not authenticated yet");
             } else if (line.startsWith("/msg")) {
-                String[] parts = line.split("\\s+", 3);
+                String[] parts = line.stripTrailing().split("\\s+", 3);
+                if (!parts[0].equals("/msg")) continue;
+                if (parts.length < 3) {
+                    System.err.println("Usage: /msg <username> <message>");
+                    continue;
+                }
                 boolean result = run(() -> handshake.sendMessage(parts[1], parts[2]));
                 if (!result)
                     System.err.println("You are not authenticated yet");
